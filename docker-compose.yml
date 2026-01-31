@@ -1,0 +1,104 @@
+version: "3.8"
+
+networks:
+  observability:
+    driver: bridge
+
+services:
+  # ==========================================
+  # PROMETHEUS
+  # ==========================================
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # DATA PERSISTENCE
+      - ./prometheus-data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=3d" # OPTIMIZED: 3 Days
+      - "--web.enable-lifecycle"
+    networks:
+      - observability
+
+  # ==========================================
+  # LOKI
+  # ==========================================
+  loki:
+    image: grafana/loki:2.9.3
+    container_name: loki
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      # DATA PERSISTENCE
+      - ./loki-data:/loki
+    command: -config.file=/etc/loki/loki-config.yml
+    networks:
+      - observability
+
+  # ==========================================
+  # TEMPO
+  # ==========================================
+  tempo:
+    image: grafana/tempo:2.3.1
+    container_name: tempo
+    restart: unless-stopped
+    ports:
+      - "3200:3200"
+    volumes:
+      - ./tempo/tempo-config.yml:/etc/tempo/tempo-config.yml:ro
+      # DATA PERSISTENCE
+      - ./tempo-data:/var/tempo
+    command: -config.file=/etc/tempo/tempo-config.yml
+    networks:
+      - observability
+
+  # ==========================================
+  # OTEL COLLECTOR
+  # ==========================================
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.91.0
+    container_name: otel-collector
+    restart: unless-stopped
+    ports:
+      - "8888:8888" # Metrics
+      - "8889:8889" # Prometheus Exporter
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    volumes:
+      - ./otel-collector/otel-collector-config.yml:/etc/otelcol-contrib/config.yaml:ro
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    networks:
+      - observability
+    depends_on:
+      - loki
+      - tempo
+      - prometheus
+
+  # ==========================================
+  # GRAFANA
+  # ==========================================
+  grafana:
+    image: grafana/grafana:10.2.3
+    container_name: grafana
+    restart: unless-stopped
+    user: "472"
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./grafana-data:/var/lib/grafana
+    networks:
+      - observability
